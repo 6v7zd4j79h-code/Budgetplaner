@@ -989,3 +989,10 @@ input[type=month] { min-height: 40px; }
 .fixed-manual .money { width: 7em; }
 .occasion-edit .fixed-manual select { width: auto; margin-top: 0; }
 .fixed-card .section-sum { white-space: nowrap; }
+.fixed-card .outlook { margin: 0 0 12px; line-height: 1.5; }
+.fixed-card .small-head { font-size: 0.85rem; font-weight: 600; margin: 8px 0 4px; color: var(--muted); }
+.pending-amount { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pending-list .del { padding: 0 6px; }
+.pending-add { margin: 4px 0 12px; }
+.pending-add summary { cursor: pointer; color: var(--primary); font-size: 0.92rem; }
+.pending-form { margin-top: 8px; }

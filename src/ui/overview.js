@@ -10,7 +10,7 @@ import { openWasteReview } from './log.js';
 import { update } from '../store.js';
 import { activeAccounts, balancesSummary, loanProgress, loansOf, loansSummary, overdraftRoom } from '../accounts.js';
 import { soonCard } from './occasions.js';
-import { dueCard } from './fixed.js';
+import { dueActions, dueCard } from './fixed.js';
 import { mealActions, mealTeaser } from './mealsend.js';
 import { offersCard } from './offers.js';
 
@@ -118,7 +118,7 @@ export function render({ data, key, summary, account }) {
   ${reminderCard(data)}
   ${accountsCard(data, account)}
   ${loansCard(data, account)}
-  ${key === monthKey() ? dueCard(data) : ''}
+  ${key === monthKey() ? dueCard(data, account) : ''}
   ${soonCard(data)}
   ${offersCard(data)}
   ${mealTeaser(data)}
@@ -209,6 +209,7 @@ function reminderCard(data) {
 
 export const actions = {
   ...mealActions,
+  ...dueActions,
   'waste-remind-go'(el) {
     openWasteReview();
     location.hash = `#/log/${el.dataset.key}`;

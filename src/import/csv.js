@@ -132,8 +132,9 @@ const BANKS = [
       currency: ['waehrung'],
       status: ['info'],
     },
-    // "Umsatz vorgemerkt" ist noch nicht gebucht und kann sich aendern.
-    skip: (r) => /vorgemerkt/i.test(r.status || ''),
+    // "Umsatz vorgemerkt" ist noch nicht gebucht und kann sich aendern -
+    // zaehlt nicht als Umsatz, landet aber unter "Kommt noch" (src/upcoming.js).
+    pending: (r) => /vorgemerkt/i.test(r.status || ''),
   },
   {
     id: 'commerzbank',
@@ -282,6 +283,7 @@ export function readStatement(text, fileName = '') {
 
   const pick = (row, key) => (col[key] >= 0 ? row[col[key]] || '' : '');
   const transactions = [];
+  const pending = [];
   let skipped = 0;
   for (const row of rows.slice(headerIndex + 1)) {
     const raw = {
@@ -298,6 +300,10 @@ export function readStatement(text, fileName = '') {
     if (!raw.date || raw.amount == null || raw.amount === 0) { skipped += 1; continue; }
     if (raw.currency && !/^(eur|€)?$/i.test(raw.currency)) { skipped += 1; continue; }
     if (bank.skip && bank.skip(raw)) { skipped += 1; continue; }
+    if (bank.pending && bank.pending(raw)) {
+      pending.push({ date: raw.date, amount: raw.amount, payee: cleanPayee(raw.payee || raw.purpose || raw.kind), purpose: raw.purpose, source: bank.label });
+      continue;
+    }
     const fee = col.fee >= 0 ? parseAmount(pick(row, 'fee')) : null;
     // Revolut fuehrt Gebuehren getrennt und positiv.
     const amount = fee ? raw.amount - Math.abs(fee) : raw.amount;
@@ -312,7 +318,7 @@ export function readStatement(text, fileName = '') {
       ...(raw.balance != null ? { balance: raw.balance } : {}),
     });
   }
-  return { bank, transactions, skipped, error: null, preamble: balanceFromPreamble(rows.slice(0, headerIndex)) };
+  return { bank, transactions, pending, skipped, error: null, preamble: balanceFromPreamble(rows.slice(0, headerIndex)) };
 }
 
 // Commerzbank hat keine eigene Empfaengerspalte - der Empfaenger steht am

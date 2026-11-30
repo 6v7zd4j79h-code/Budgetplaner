@@ -9,6 +9,7 @@ import { openingBalance, openingFromToday } from '../import/balance.js';
 import { parseMoney } from '../money.js';
 import { formatDay } from '../dates.js';
 import { monthLabel } from '../dates.js';
+import { setPendingFromImport } from '../upcoming.js';
 import { update } from '../store.js';
 import { esc, eur, moneyInput } from './dom.js';
 
@@ -143,8 +144,9 @@ function renderReview(data) {
     </header>
     <ul class="file-list">${session.files.map((f) => `<li>${f.error
       ? `<span class="neg">${esc(f.name)}: ${esc(f.error)}</span>`
-      : `<strong>${esc(f.bank)}</strong> · ${esc(f.name)} · ${f.count} ${f.count === 1 ? 'Umsatz' : 'Umsätze'}${f.skipped ? ` <span class="muted">· ${f.skipped} ausgelassen</span>` : ''}`}</li>`).join('')}</ul>
-    ${session.files.some((f) => f.skipped) ? '<p class="hint">Ausgelassen werden vorgemerkte Umsätze, Fremdwährungen und PayPal-Aufladungen vom Bankkonto – die stehen sonst doppelt drin.</p>' : ''}
+      : `<strong>${esc(f.bank)}</strong> · ${esc(f.name)} · ${f.count} ${f.count === 1 ? 'Umsatz' : 'Umsätze'}${f.pending.length ? ` <span class="muted">· ${f.pending.length} vorgemerkt</span>` : ''}${f.skipped ? ` <span class="muted">· ${f.skipped} ausgelassen</span>` : ''}`}</li>`).join('')}</ul>
+    ${session.files.some((f) => f.pending.length) ? '<p class="hint">Vorgemerkte Umsätze sind noch nicht gebucht. Sie zählen nicht als Ausgabe, stehen aber in der Übersicht unter „Kommt noch“.</p>' : ''}
+    ${session.files.some((f) => f.skipped) ? '<p class="hint">Ausgelassen werden Fremdwährungen und PayPal-Aufladungen vom Bankkonto – die stehen sonst doppelt drin.</p>' : ''}
     <label class="month-pick">Monat
       <select data-action="import-month">${months.map((m) => `<option value="${m.key}" ${m.key === session.key ? 'selected' : ''}>${monthLabel(m.key)} (${m.count})</option>`).join('')}</select>
     </label>
@@ -166,7 +168,7 @@ function renderResult() {
     <h2>Übernommen</h2>
     <p>${r.total
       ? `${r.lines} Posten im Budget, ${r.entries} Ausgaben im Log${r.subscriptions ? `, ${r.subscriptions} neue Abos` : ''} – zusammen ${eur(r.total)}.`
-      : 'Nichts Neues – alle Umsätze waren schon übernommen.'}${r.start != null ? ` Startbetrag: ${eur(r.start)}.` : ''}</p>
+      : 'Nichts Neues – alle Umsätze waren schon übernommen.'}${r.start != null ? ` Startbetrag: ${eur(r.start)}.` : ''}${r.pending ? ` ${r.pending} vorgemerkte ${r.pending === 1 ? 'Umsatz steht' : 'Umsätze stehen'} jetzt unter „Kommt noch“.` : ''}</p>
     <div class="btn-row">
       <button type="button" class="btn primary" data-action="import-show">${esc(monthLabel(r.key))} ansehen</button>
       <button type="button" class="btn" data-action="import-reset">Weitere Datei einlesen</button>
@@ -193,7 +195,7 @@ export const actions = {
       const r = readStatement(text, file.name);
       results.push({
         name: file.name, bank: r.bank?.label || '–', count: r.transactions.length, skipped: r.skipped, error: r.error,
-        transactions: r.transactions, account: r.bank?.account === true, preamble: r.preamble, today: null,
+        transactions: r.transactions, pending: r.pending || [], pendingSupported: Boolean(r.bank?.pending), account: r.bank?.account === true, preamble: r.preamble, today: null,
       });
     }
     session.busy = false;
@@ -242,6 +244,14 @@ export const actions = {
     const start = startBalance();
     update((data) => {
       summary = applyImport(data, session.key, session.groups);
+      // Vorgemerktes je Bank auf den Stand der eingelesenen Datei bringen.
+      const sources = new Map();
+      for (const f of session.files) {
+        if (f.error || !f.pendingSupported) continue;
+        sources.set(f.bank, [...(sources.get(f.bank) || []), ...f.pending]);
+      }
+      summary.pending = 0;
+      for (const [source, list] of sources) summary.pending += setPendingFromImport(data, source, list);
       if (session.takeStart && start.complete) {
         data.months[session.key].startBalance = start.total;
         summary.start = start.total;

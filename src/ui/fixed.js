@@ -4,9 +4,11 @@
 import { INTERVALS } from '../budget.js';
 import { formatDay, monthName, todayISO } from '../dates.js';
 import { parseMoney } from '../money.js';
-import { addManual, confirmSuggestion, detectRecurring, dueThisMonth, importedUntil, intervalLabel, markPaid, scheduled } from '../recurring.js';
+import { addManual, confirmSuggestion, detectRecurring, importedUntil, intervalLabel, markPaid, scheduled } from '../recurring.js';
 import { update } from '../store.js';
-import { esc, eur, moneyInput } from './dom.js';
+import { esc, eur, moneyInput, signClass } from './dom.js';
+import { ALL, activeAccounts, balancesSummary } from '../accounts.js';
+import { addPending, outlook, removePending } from '../upcoming.js';
 
 function untilNote(data) {
   const until = Object.entries(importedUntil(data));
@@ -20,25 +22,79 @@ function dueRow(r, today) {
     <span>${eur(r.amount)}</span></li>`;
 }
 
-// Karte fuer die Uebersicht (nur im laufenden Monat sinnvoll).
-export function dueCard(data) {
+function pendingRow(p) {
+  const what = p.manual ? 'selbst eingetragen' : `vorgemerkt${p.date ? ` seit ${formatDay(p.date)}` : ''}`;
+  const when = p.manual && p.date ? ` · am ${formatDay(p.date)}` : '';
+  return `<li><span>${esc(p.name)} <span class="muted small">${what}${when}</span></span>
+    <span class="pending-amount"><span class="${p.amount < 0 ? 'pos' : ''}">${p.amount < 0 ? `+${eur(-p.amount)}` : eur(p.amount)}</span>
+    <button type="button" class="del" data-action="pending-del" data-key="${esc(p.id)}" aria-label="${esc(p.name)} entfernen" title="Stimmt nicht mehr – entfernen">×</button></span></li>`;
+}
+
+// Kontostand heute: Summe der bekannten Kontostaende (wie die Karte
+// "Kontostaende", gleicher Kontofilter).
+function balanceToday(data, account) {
+  const all = activeAccounts(data);
+  const shown = account && account !== ALL ? all.filter((a) => a.id === account) : all;
+  const known = shown.filter((a) => a.balance != null);
+  if (!known.length) return null;
+  const dates = known.map((a) => a.balanceDate).filter(Boolean).sort();
+  return { total: balancesSummary(known).total, date: dates[0] || null };
+}
+
+// Karte fuer die Uebersicht (nur im laufenden Monat sinnvoll):
+// Kontostand heute -> was kommt noch -> voraussichtlich am Monatsende.
+export function dueCard(data, account = ALL) {
   const today = todayISO();
   const suggestions = detectRecurring(data, { today });
-  const due = dueThisMonth(data, { today });
+  const bal = balanceToday(data, account);
+  const o = outlook(data, { today, balance: bal ? bal.total : null });
   const anyConfirmed = (data.recurring || []).some((r) => r.status === 'on');
-  if (!anyConfirmed && !suggestions.length) return '';
+  const nothing = !o.pending.length && !o.fixed.length;
   return `<article class="card fixed-card">
-    <header class="section-head"><h2>Geht im ${monthName(due.key)} noch ab</h2>
-      ${due.open.length ? `<span class="section-sum neg">${eur(due.openSum)}</span>` : ''}</header>
-    ${due.open.length
-      ? `<ul class="mini">${due.open.map((r) => dueRow(r, today)).join('')}</ul>`
-      : anyConfirmed ? '<p class="muted">Diesen Monat geht nichts Festes mehr ab.</p>' : ''}
-    ${due.done.length ? `<p class="muted small">Schon abgebucht: ${due.done.map((r) => esc(r.name)).join(', ')} (${eur(due.doneSum)})</p>` : ''}
-    ${anyConfirmed && due.open.some((r) => r.next < today) ? '<p class="muted small">„Fällig seit“: vermutlich schon abgebucht, aber noch nicht eingelesen.</p>' : ''}
+    <header class="section-head"><h2>Kommt bis Ende ${monthName(o.key)} noch</h2>
+      ${nothing ? '' : `<span class="section-sum ${o.total > 0 ? 'neg' : 'pos'}">${o.total > 0 ? eur(o.total) : `+${eur(-o.total)}`}</span>`}</header>
+    ${o.after != null && !nothing ? `<p class="outlook">Kontostand ${bal.date ? `am ${formatDay(bal.date)}` : 'heute'} <strong class="${signClass(o.balance)}">${eur(o.balance)}</strong>
+      → voraussichtlich Ende ${monthName(o.key)} <strong class="${signClass(o.after)}">${eur(o.after)}</strong></p>` : ''}
+    ${o.pending.length ? `<h3 class="small-head">Vorgemerkt &amp; sicher</h3><ul class="mini pending-list">${o.pending.map(pendingRow).join('')}</ul>` : ''}
+    ${o.fixed.length ? `<h3 class="small-head">Feste Abbuchungen</h3><ul class="mini">${o.fixed.map((r) => dueRow(r, today)).join('')}</ul>` : ''}
+    ${nothing ? `<p class="muted">${anyConfirmed ? `Bis Ende ${monthName(o.key)} geht nichts Festes mehr ab.` : 'Noch nichts eingetragen. Lies einen Kontoauszug ein oder trag unten ein, was sicher noch abgeht.'}</p>` : ''}
+    ${o.fixed.some((r) => r.next < today) ? '<p class="muted small">„Fällig seit“: vermutlich schon abgebucht, aber noch nicht eingelesen.</p>' : ''}
+    <details class="pending-add">
+      <summary>＋ Was noch abgeht (oder reinkommt) eintragen</summary>
+      <form class="entry-form pending-form" data-action="pending-add">
+        <label>Was?<input type="text" name="name" placeholder="z. B. Überweisung an Partner" required autocomplete="off"></label>
+        <label>Betrag<input class="money" type="text" name="amount" inputmode="decimal" placeholder="0,00" required autocomplete="off"></label>
+        <label>Wann (optional)<input type="date" name="date"></label>
+        <label class="waste-toggle"><input type="checkbox" name="incoming"> <span>kommt rein (z. B. Erstattung)</span></label>
+        <button type="submit" class="btn primary">Eintragen</button>
+        <p class="form-error" role="alert" hidden></p>
+      </form>
+    </details>
     ${suggestions.length ? `<p class="hint">${suggestions.length} regelmäßige ${suggestions.length === 1 ? 'Abbuchung' : 'Abbuchungen'} erkannt – bitte kurz prüfen.</p>` : ''}
     <button type="button" class="btn ghost" data-action="goto" data-view="fixed">${suggestions.length ? 'Jetzt prüfen' : 'Feste Abbuchungen'}</button>
   </article>`;
 }
+
+// Aktionen der Karte (laufen in der Uebersicht).
+export const dueActions = {
+  'pending-del'(el) { update((data) => removePending(data, el.dataset.key)); },
+  'pending-add'(form) {
+    const fields = new FormData(form);
+    const name = String(fields.get('name') || '').trim();
+    const amount = parseMoney(String(fields.get('amount') || ''));
+    const error = form.querySelector('.form-error');
+    let problem = '';
+    if (!name) problem = 'Bitte eintragen, was abgeht.';
+    else if (amount == null || amount <= 0) problem = 'Bitte einen Betrag eintragen.';
+    if (problem) {
+      error.textContent = problem;
+      error.hidden = false;
+      return;
+    }
+    const incoming = fields.get('incoming') === 'on';
+    update((data) => addPending(data, { name, amount: incoming ? -amount : amount, date: String(fields.get('date') || '') || null }));
+  },
+};
 
 function intervalOptions(selected) {
   return INTERVALS.map((i) => `<option value="${i.id}" ${i.id === selected ? 'selected' : ''}>${esc(i.label)}</option>`).join('');

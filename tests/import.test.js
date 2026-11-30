@@ -83,11 +83,12 @@ test('Windows-1252 der Sparkasse wird richtig gelesen', () => {
 
 // --- Banken -----------------------------------------------------------------
 
-test('Sparkasse: erkannt, vorgemerkte Umsaetze uebersprungen', () => {
+test('Sparkasse: erkannt, vorgemerkte Umsaetze getrennt (nicht als Umsatz)', () => {
   const r = readStatement(SPARKASSE);
   assert.equal(r.bank.label, 'Sparkasse');
   assert.equal(r.transactions.length, 8);
-  assert.equal(r.skipped, 1);
+  assert.equal(r.skipped, 0);
+  assert.equal(r.pending.length, 1);
   assert.deepEqual(r.transactions[0], {
     date: '2026-09-01', amount: 298000, payee: 'Muster GmbH', purpose: 'Gehalt September',
     kind: 'GUTSCHR. UEBERW. DAUERAUFTR', source: 'Sparkasse', file: '',
