@@ -243,3 +243,27 @@ test('PDF-Textstuecke werden zu Bonzeilen', async () => {
   ]);
   assert.deepEqual(lines, ['EDEKA Muster', 'BIO KEKSE  2,99 A', 'SUMME  €  2,99']);
 });
+
+const CONSORS = `\uFEFFAllgemeine Informationen
+Konto;Inhaber;Exportdatum
+111222333;Mareike Muster;30.12.2026, 14:13:40
+
+Kontostand
+Saldo;Währung für Saldo;Datum;max. Verfügungsrahmen;Währung für max. Verfügungsrahmen
+25,40;EUR;30.12.2026;25,40;EUR
+Kontoumsätze
+Buchung ;Valuta;Sender / Empfänger;IBAN;BIC;Buchungstext;Verwendungszweck;Kategorie;Stichwörter;Umsatz geteilt;Betrag;Währung
+15.12.2026;15.12.2026;Paketdienst Muster;DE11;BIC;Lastschrift (Einzugsermächtigung);Rechnung Versand;Post & Pakete;n/a;n/a;-8,14;EUR
+07.12.2026;07.12.2026;Erika Beispiel;DE22;BIC;Gutschrift;Bestellung Geschenkset;Einnahmen;n/a;n/a;1.051,49;EUR
+`;
+
+test('Consorsbank: erkannt, Empfaenger und Kontostand gelesen', () => {
+  const r = readStatement(CONSORS);
+  assert.equal(r.error, null);
+  assert.equal(r.bank.label, 'Consorsbank');
+  assert.deepEqual(r.transactions.map((t) => [t.date, t.amount, t.payee]), [
+    ['2026-12-15', -814, 'Paketdienst Muster'],
+    ['2026-12-07', 105149, 'Erika Beispiel'],
+  ]);
+  assert.deepEqual(r.preamble, { balance: 2540, date: '2026-12-30' });
+});

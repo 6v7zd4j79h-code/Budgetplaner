@@ -152,6 +152,22 @@ const BANKS = [
     },
   },
   {
+    // Kopf mit Kontoinfos und Saldo, darunter die Umsaetze (Export Dez. 2026).
+    id: 'consorsbank',
+    account: true,
+    label: 'Consorsbank',
+    detect: ['buchung', 'valuta', 'senderempfaenger', 'verwendungszweck', 'betrag'],
+    columns: {
+      date: ['buchung'],
+      amount: ['betrag'],
+      payee: ['senderempfaenger'],
+      purpose: ['verwendungszweck'],
+      kind: ['buchungstext'],
+      currency: ['waehrung'],
+      category: ['kategorie'],
+    },
+  },
+  {
     id: 'revolut',
     account: true,
     label: 'Revolut',
@@ -222,15 +238,24 @@ const GENERIC = {
   },
 };
 
+const DATE_IN_TEXT = /\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2}/;
+
 // Kontostand aus den Zeilen ueber der Tabelle, z. B.
 // "Kontostand vom 30.09.2026:";"1.234,56 EUR" oder "Saldo";"1.234,56";"30.09.2026".
 function balanceFromPreamble(rows) {
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     const joined = row.join(' ');
     if (!/kontostand|saldo|balance/i.test(joined)) continue;
     const amountCell = [...row].reverse().find((c) => parseAmount(c) != null && /\d[.,]\d{2}/.test(c));
-    const dateMatch = joined.match(/\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2}/);
+    const dateMatch = joined.match(DATE_IN_TEXT);
     if (amountCell) return { balance: parseAmount(amountCell), date: dateMatch ? parseDate(dateMatch[0]) : null };
+    // Consorsbank: "Saldo" ist Spaltenkopf, der Betrag steht eine Zeile darunter.
+    const below = rows[i + 1];
+    const column = row.findIndex((c) => /^(kontostand|saldo|balance)$/i.test(c.trim()));
+    if (below && column >= 0 && parseAmount(below[column]) != null) {
+      const day = below.join(' ').match(DATE_IN_TEXT);
+      return { balance: parseAmount(below[column]), date: day ? parseDate(day[0]) : null };
+    }
   }
   return null;
 }
