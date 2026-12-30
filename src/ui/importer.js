@@ -9,6 +9,7 @@ import { openingBalance, openingFromToday } from '../import/balance.js';
 import { parseMoney } from '../money.js';
 import { formatDay } from '../dates.js';
 import { monthLabel } from '../dates.js';
+import { movementsUntil, syncStatements } from '../movements.js';
 import { setPendingFromImport } from '../upcoming.js';
 import { update } from '../store.js';
 import { esc, eur, moneyInput } from './dom.js';
@@ -136,7 +137,15 @@ function renderReview(data) {
           : `<input type="text" data-action="sugg-name" data-key="${i}" value="${esc(g.section === 'subscription' ? g.label : g.name)}" aria-label="Bezeichnung im Budget" ${g.section === 'subscription' ? 'disabled' : ''}>`}
     </li>`).join('');
 
+  const sync = session.sync;
   return `
+  ${sync?.key ? `<article class="card">
+    <h2>Abgeglichen ✓</h2>
+    <p>Der Monatsblick ist auf dem neuesten Stand.${sync.ticked.length
+      ? ` ${sync.ticked.length} Budget-Posten sind abgehakt: ${esc(sync.ticked.map((t) => t.name).join(', '))}.` : ''}</p>
+    <button type="button" class="btn primary" data-action="sync-show">${esc(monthLabel(sync.key))} ansehen</button>
+    <p class="hint">Fertig. Das Prüfen unten brauchst du nur, wenn du die Umsätze auch nach Kategorien ins Budget übernehmen willst.</p>
+  </article>` : ''}
   <article class="card">
     <header class="section-head">
       <h2>Prüfen und übernehmen</h2>
@@ -201,6 +210,20 @@ export const actions = {
     session.busy = false;
     session.files = results;
     session.transactions = results.flatMap((r) => r.transactions);
+    // Sofort abgleichen: Bewegungen merken, Haken setzen, Vorgemerktes erneuern.
+    if (results.some((f) => !f.error && f.account && f.transactions.length)) {
+      update((data) => {
+        session.sync = syncStatements(data, results);
+        const newest = new Map();
+        for (const f of results) {
+          if (f.error || !f.pendingSupported || !f.transactions.length) continue;
+          const last = f.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+          // Ein alter Auszug darf aktuelle Vormerkungen nicht loeschen.
+          if (last >= (movementsUntil(data, f.bank) || '')) newest.set(f.bank, f.pending);
+        }
+        for (const [source, list] of newest) setPendingFromImport(data, source, list);
+      });
+    }
     const months = monthsIn(session.transactions);
     if (months.length) {
       // Vorauswahl: der Monat mit den meisten Umsaetzen - meist der gewollte.
@@ -247,7 +270,8 @@ export const actions = {
       // Vorgemerktes je Bank auf den Stand der eingelesenen Datei bringen.
       const sources = new Map();
       for (const f of session.files) {
-        if (f.error || !f.pendingSupported) continue;
+        const last = f.transactions.reduce((m, t) => (t.date > m ? t.date : m), '');
+        if (f.error || !f.pendingSupported || last < (movementsUntil(data, f.bank) || '')) continue;
         sources.set(f.bank, [...(sources.get(f.bank) || []), ...f.pending]);
       }
       summary.pending = 0;
@@ -259,6 +283,11 @@ export const actions = {
     });
     session.result = { ...summary, key: session.key };
     ctx.rerender();
+  },
+  'sync-show'(_el, _event, ctx) {
+    const { key } = session.sync;
+    reset();
+    ctx.show('overview', key);
   },
   'import-show'(_el, _event, ctx) {
     const key = session.result.key;

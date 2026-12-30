@@ -172,9 +172,9 @@ const BANKS = [
     account: true,
     label: 'Revolut',
     detect: ['type', 'product', 'starteddate', 'completeddate', 'description'],
-    altDetect: ['art', 'produkt', 'startdatum', 'abschlussdatum', 'beschreibung'],
+    altDetect: ['art', 'produkt', 'beschreibung', 'betrag', 'kontostand'],
     columns: {
-      date: ['completeddate', 'abschlussdatum', 'starteddate', 'startdatum'],
+      date: ['completeddate', 'datumdesabschlusses', 'abschlussdatum', 'starteddate', 'datumdesbeginns', 'startdatum'],
       amount: ['amount', 'betrag'],
       fee: ['fee', 'gebuehr'],
       payee: ['description', 'beschreibung'],
@@ -182,9 +182,11 @@ const BANKS = [
       kind: ['type', 'art'],
       currency: ['currency', 'waehrung'],
       status: ['state', 'status'],
-      balance: ['balance', 'saldo'],
+      balance: ['balance', 'saldo', 'kontostand'],
     },
-    skip: (r) => r.status && !/completed|abgeschlossen/i.test(r.status),
+    // Umbuchungen in einen eigenen Topf stehen doppelt drin (raus und rein).
+    skip: (r) => (r.status && !/completed|abgeschlossen/i.test(r.status))
+      || /^Um EUR .* einzustecken$/i.test(r.payee || ''),
   },
   {
     id: 'paypal',

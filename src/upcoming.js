@@ -14,6 +14,7 @@ import { intervalMonths, newId } from './budget.js';
 import { normalizeName } from './import/classify.js';
 import { addMonthsToDate, scheduled } from './recurring.js';
 import { monthKey, todayISO } from './dates.js';
+import { expectedFromSeries, settledPending } from './movements.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const toTime = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
@@ -64,14 +65,26 @@ function bookedFromImported(data) {
 
 export function openPending(data) {
   const booked = bookedFromImported(data);
-  return (data.pending || [])
-    .filter((p) => !isBooked(p, booked))
+  const all = data.pending || [];
+  // Laut Kontobewegungen gebucht - auch selbst Eingetragenes erledigt sich so.
+  const settled = settledPending(data, all);
+  // Selbst eingetragen und jetzt auch von der Bank vorgemerkt: nur einmal zeigen.
+  const marked = all.filter((p) => !p.manual);
+  const twice = (p) => {
+    if (!p.manual || !p.date) return false;
+    const i = marked.findIndex((m) => m.amount === p.amount && Math.abs(toTime(m.date) - toTime(p.date)) <= 5 * DAY);
+    if (i >= 0) marked.splice(i, 1);
+    return i >= 0;
+  };
+  return all
+    .filter((p) => !settled.has(p.id) && !isBooked(p, booked) && !twice(p))
     .sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
 }
 
-export function addPending(data, { name, amount, date }) {
+export function addPending(data, { name, amount, date, accountId }) {
   data.pending = data.pending || [];
   const item = { id: newId(), manual: true, name, amount, date: date || null };
+  if (accountId) item.accountId = accountId;
   data.pending.push(item);
   return item;
 }
@@ -130,15 +143,54 @@ export function outlook(data, { today = todayISO(), balance = null } = {}) {
   }
   const pendingSum = pending.reduce((s, p) => s + p.amount, 0);
   const fixedSum = fixed.reduce((s, r) => s + r.amount, 0);
-  const total = pendingSum + fixedSum;
+  // Regelmaessiges laut Kontobewegungen, das noch niemand eingetragen hat.
+  const known = [...pending, ...fixed.map((r) => ({ amount: r.amount, date: r.next }))];
+  const auto = expectedFromSeries(data, { today, end, known });
+  const autoSum = auto.reduce((s, r) => s + r.amount, 0);
+  const total = pendingSum + fixedSum + autoSum;
   return {
     key,
     pending,
     fixed,
+    auto,
+    autoSum,
     pendingSum,
     fixedSum,
     total,
     balance,
     after: balance == null ? null : balance - total,
+  };
+}
+
+// "Was habe ich noch?" fuer das Girokonto: Kontostand, Stand am Monatsende,
+// der tiefste Tag im Zeitraum und was bis zur Dispo-Grenze bleibt. Der Dispo
+// ist nur die Notfall-Zahl, kein eigenes Geld (Mareike, 30.12.2026).
+export function moneyLeft(data, accounts, { today = todayISO(), mine = () => true } = {}) {
+  const giro = accounts.filter((a) => a.overdraft > 0 && a.balance != null);
+  if (!giro.length) return null;
+  const balance = giro.reduce((s, a) => s + a.balance, 0);
+  const limit = giro.reduce((s, a) => s + a.overdraft, 0);
+  const o = outlook(data, { today, balance });
+  const items = [...o.pending, ...o.fixed.map((r) => ({ amount: r.amount, date: r.next, source: r.key?.split('|')[0] })), ...o.auto]
+    .filter(mine)
+    .map((i) => ({ amount: i.amount, date: !i.date || i.date < today ? today : i.date }))
+    // Am selben Tag erst das Gehalt, dann die Abgaenge - sonst meldet die App
+    // einen Tiefststand, den es nur auf dem Papier gibt.
+    .sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
+  const monthEnd = addMonthsToDate(`${today.slice(0, 7)}-01`, 1);
+  let running = balance;
+  let endOfMonth = balance;
+  let low = { amount: balance, date: today };
+  let over = balance < -limit ? today : null;
+  for (const i of items) {
+    running -= i.amount;
+    if (i.date < monthEnd) endOfMonth = running;
+    if (running < low.amount) low = { amount: running, date: i.date };
+    if (!over && running < -limit) over = i.date;
+  }
+  return {
+    names: giro.map((a) => a.name), balance, limit, endOfMonth, low, over,
+    date: giro.map((a) => a.balanceDate).filter(Boolean).sort()[0] || null,
+    room: endOfMonth + limit, horizon: o.key,
   };
 }

@@ -25,7 +25,7 @@ const MATCH_AMOUNT = 0.25; // bestaetigter Eintrag findet seine Buchungen trotz 
 
 const DAY = 24 * 60 * 60 * 1000;
 const toTime = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
-const daysBetween = (a, b) => Math.round((toTime(b) - toTime(a)) / DAY);
+export const daysBetween = (a, b) => Math.round((toTime(b) - toTime(a)) / DAY);
 
 export function intervalId(months) {
   return (INTERVALS.find((i) => i.months === months) || INTERVALS[0]).id;
@@ -86,7 +86,7 @@ function byPayee(debits) {
 
 // Buchungen eines Empfaengers nach Betrag buendeln (eine Versicherung kann
 // Haftpflicht und Hausrat getrennt abbuchen).
-function clusters(debits, tolerance) {
+export function clusters(debits, tolerance) {
   const sorted = [...debits].sort((a, b) => a.amount - b.amount);
   const out = [];
   for (const d of sorted) {
@@ -97,7 +97,7 @@ function clusters(debits, tolerance) {
   return out.map((c) => c.items.sort((a, b) => a.date.localeCompare(b.date)));
 }
 
-function rhythm(items) {
+export function rhythm(items) {
   const dates = [...new Set(items.map((i) => i.date))];
   if (dates.length < 2) return null;
   const gaps = dates.slice(1).map((d, i) => daysBetween(dates[i], d));

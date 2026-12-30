@@ -11,6 +11,7 @@ import { update } from '../store.js';
 import { activeAccounts, balancesSummary, loanProgress, loansOf, loansSummary, overdraftRoom } from '../accounts.js';
 import { soonCard } from './occasions.js';
 import { dueActions, dueCard } from './fixed.js';
+import { accountsOverview, monthCard } from './month.js';
 import { mealActions, mealTeaser } from './mealsend.js';
 import { offersCard } from './offers.js';
 
@@ -68,6 +69,20 @@ function loansCard(data, account) {
   </article>`;
 }
 
+// Alles Weitere zugeklappt - oben zaehlt nur, was noch da und was offen ist.
+// Was aufgeklappt ist, bleibt es auch nach dem Neuzeichnen.
+const opened = new Set();
+if (typeof document !== 'undefined') {
+  document.addEventListener('toggle', (e) => {
+    const id = e.target.dataset?.fold;
+    if (id) opened[e.target.open ? 'add' : 'delete'](id);
+  }, true);
+}
+
+function fold(id, title, content) {
+  return `<details class="fold" data-fold="${id}" ${opened.has(id) ? 'open' : ''}><summary>${title}</summary>${content}</details>`;
+}
+
 export function render({ data, key, summary, account }) {
   const { totals, start, availableActual, availableBudget } = summary;
   const month = data.months[key];
@@ -115,10 +130,12 @@ export function render({ data, key, summary, account }) {
   const waste = monthWaste(data.log, key, names);
 
   return `
+  ${accountsOverview(data, key, account)}
+  ${monthCard(data, key, account)}
+  ${key === monthKey() ? fold('due', 'Vorschau und Posten eintragen', dueCard(data)) : ''}
+  ${loansOf(data).length || !activeAccounts(data).length ? fold('accounts', activeAccounts(data).length ? 'Kredite' : 'Konten und Kredite', (activeAccounts(data).length ? '' : accountsCard(data, account)) + loansCard(data, account)) : ''}
+  ${fold('more', 'Budget, Angebote und Auswertung', `
   ${reminderCard(data)}
-  ${accountsCard(data, account)}
-  ${loansCard(data, account)}
-  ${key === monthKey() ? dueCard(data, account) : ''}
   ${soonCard(data)}
   ${offersCard(data)}
   ${mealTeaser(data)}
@@ -190,7 +207,7 @@ export function render({ data, key, summary, account }) {
         : '<p class="muted">Noch kein Sparziel angelegt.</p>'}
       <button type="button" class="btn ghost" data-action="goto" data-view="goals">Zu den Sparzielen</button>
     </article>
-  </section>`;
+  </section>`)}`;
 }
 
 // Monatsende: unnoetige Kaeufe ohne Grund? Freundlich erinnern, wegklickbar.

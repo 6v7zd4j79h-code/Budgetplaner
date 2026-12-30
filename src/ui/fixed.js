@@ -6,8 +6,9 @@ import { formatDay, monthName, todayISO } from '../dates.js';
 import { parseMoney } from '../money.js';
 import { addManual, confirmSuggestion, detectRecurring, importedUntil, intervalLabel, markPaid, scheduled } from '../recurring.js';
 import { update } from '../store.js';
-import { esc, eur, moneyInput, signClass } from './dom.js';
-import { ALL, activeAccounts, balancesSummary } from '../accounts.js';
+import { esc, eur, moneyInput } from './dom.js';
+import { activeAccounts } from '../accounts.js';
+import { mainAccount } from '../account-outlook.js';
 import { addPending, outlook, removePending } from '../upcoming.js';
 
 function untilNote(data) {
@@ -30,33 +31,24 @@ function pendingRow(p) {
     <button type="button" class="del" data-action="pending-del" data-key="${esc(p.id)}" aria-label="${esc(p.name)} entfernen" title="Stimmt nicht mehr – entfernen">×</button></span></li>`;
 }
 
-// Kontostand heute: Summe der bekannten Kontostaende (wie die Karte
-// "Kontostaende", gleicher Kontofilter).
-function balanceToday(data, account) {
-  const all = activeAccounts(data);
-  const shown = account && account !== ALL ? all.filter((a) => a.id === account) : all;
-  const known = shown.filter((a) => a.balance != null);
-  if (!known.length) return null;
-  const dates = known.map((a) => a.balanceDate).filter(Boolean).sort();
-  return { total: balancesSummary(known).total, date: dates[0] || null };
-}
-
 // Karte fuer die Uebersicht (nur im laufenden Monat sinnvoll):
-// Kontostand heute -> was kommt noch -> voraussichtlich am Monatsende.
-export function dueCard(data, account = ALL) {
+// alles, was bis zum Ende des Zeitraums noch kommt. Die Staende stehen je Konto
+// in src/ui/month.js.
+export function dueCard(data) {
   const today = todayISO();
   const suggestions = detectRecurring(data, { today });
-  const bal = balanceToday(data, account);
-  const o = outlook(data, { today, balance: bal ? bal.total : null });
+  const o = outlook(data, { today });
   const anyConfirmed = (data.recurring || []).some((r) => r.status === 'on');
-  const nothing = !o.pending.length && !o.fixed.length;
+  const accounts = activeAccounts(data);
+  const main = mainAccount(accounts);
+  const nothing = !o.pending.length && !o.fixed.length && !o.auto.length;
   return `<article class="card fixed-card">
     <header class="section-head"><h2>Kommt bis Ende ${monthName(o.key)} noch</h2>
       ${nothing ? '' : `<span class="section-sum ${o.total > 0 ? 'neg' : 'pos'}">${o.total > 0 ? eur(o.total) : `+${eur(-o.total)}`}</span>`}</header>
-    ${o.after != null && !nothing ? `<p class="outlook">Kontostand ${bal.date ? `am ${formatDay(bal.date)}` : 'heute'} <strong class="${signClass(o.balance)}">${eur(o.balance)}</strong>
-      → voraussichtlich Ende ${monthName(o.key)} <strong class="${signClass(o.after)}">${eur(o.after)}</strong></p>` : ''}
     ${o.pending.length ? `<h3 class="small-head">Vorgemerkt &amp; sicher</h3><ul class="mini pending-list">${o.pending.map(pendingRow).join('')}</ul>` : ''}
     ${o.fixed.length ? `<h3 class="small-head">Feste Abbuchungen</h3><ul class="mini">${o.fixed.map((r) => dueRow(r, today)).join('')}</ul>` : ''}
+    ${o.auto.length ? `<h3 class="small-head">Regelmäßig laut Kontoauszug</h3><ul class="mini">${o.auto.map((r) => `<li><span>${esc(r.name)} <span class="muted small">etwa am ${formatDay(r.date)}</span></span>
+      <span class="${r.amount < 0 ? 'pos' : ''}">${r.amount < 0 ? `+${eur(-r.amount)}` : eur(r.amount)}</span></li>`).join('')}</ul>` : ''}
     ${nothing ? `<p class="muted">${anyConfirmed ? `Bis Ende ${monthName(o.key)} geht nichts Festes mehr ab.` : 'Noch nichts eingetragen. Lies einen Kontoauszug ein oder trag unten ein, was sicher noch abgeht.'}</p>` : ''}
     ${o.fixed.some((r) => r.next < today) ? '<p class="muted small">„Fällig seit“: vermutlich schon abgebucht, aber noch nicht eingelesen.</p>' : ''}
     <details class="pending-add">
@@ -65,6 +57,7 @@ export function dueCard(data, account = ALL) {
         <label>Was?<input type="text" name="name" placeholder="z. B. Überweisung an Partner" required autocomplete="off"></label>
         <label>Betrag<input class="money" type="text" name="amount" inputmode="decimal" placeholder="0,00" required autocomplete="off"></label>
         <label>Wann (optional)<input type="date" name="date"></label>
+        ${accounts.length > 1 ? `<label>Konto<select name="account">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === main?.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>` : ''}
         <label class="waste-toggle"><input type="checkbox" name="incoming"> <span>kommt rein (z. B. Erstattung)</span></label>
         <button type="submit" class="btn primary">Eintragen</button>
         <p class="form-error" role="alert" hidden></p>
@@ -92,7 +85,7 @@ export const dueActions = {
       return;
     }
     const incoming = fields.get('incoming') === 'on';
-    update((data) => addPending(data, { name, amount: incoming ? -amount : amount, date: String(fields.get('date') || '') || null }));
+    update((data) => addPending(data, { name, amount: incoming ? -amount : amount, date: String(fields.get('date') || '') || null, accountId: String(fields.get('account') || '') || null }));
   },
 };
 

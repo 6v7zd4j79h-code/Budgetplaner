@@ -267,3 +267,17 @@ test('Consorsbank: erkannt, Empfaenger und Kontostand gelesen', () => {
   ]);
   assert.deepEqual(r.preamble, { balance: 2540, date: '2026-12-30' });
 });
+
+const REVOLUT_DE = `Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand
+Transfer,Erspartes,2026-05-19 12:10:19,2026-05-19 12:10:19,Um EUR Notgroschen von EUR einzustecken,8.35,0.00,EUR,ABGESCHLOSSEN,8.35
+Transfer,Giro,2026-04-10 15:43:22,2026-04-11 15:43:22,Überweisung von Muster GmbH,8.35,0.00,EUR,ABGESCHLOSSEN,8.35
+Transfer,Giro,2026-05-19 12:10:19,2026-05-19 12:10:19,Um EUR Notgroschen von EUR einzustecken,-8.35,0.00,EUR,ABGESCHLOSSEN,0.00
+`;
+
+test('Revolut auf Deutsch: erkannt, Umbuchungen in den Topf zaehlen nicht', () => {
+  const r = readStatement(REVOLUT_DE);
+  assert.equal(r.error, null);
+  assert.equal(r.bank.label, 'Revolut');
+  assert.equal(r.skipped, 2);
+  assert.deepEqual(r.transactions.map((t) => [t.date, t.amount, t.balance]), [['2026-04-11', 835, 835]]);
+});
