@@ -5,7 +5,7 @@
 // wenn die letzte Sicherung lange her ist.
 
 import {
-  activeBudget, canShare, cloudAvailable, cloudSignOut, createBudget, deleteBudget, exportJson, importJson, inviteToBudget,
+  activeBudget, canShare, changeAccountPassword, cloudAvailable, cloudSignOut, createBudget, deleteBudget, exportJson, importJson, inviteToBudget,
   isProtected, joinBudget, lastBackupAt, lock, pull, removePassword, renameBudget, resetAll, setPassword, shareBudget,
   showSignIn, store, switchBudget,
 } from '../store.js';
@@ -56,6 +56,8 @@ function syncTime(iso) {
   return `${formatDay(iso.slice(0, 10))}, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`;
 }
 
+let accountMessage = null; // { ok, text } zum neuen Passwort
+
 // Konto und Abgleich zwischen Geraeten.
 function accountCard() {
   if (!cloudAvailable()) return '';
@@ -81,6 +83,16 @@ function accountCard() {
       <button type="button" class="btn" data-action="sign-out">Abmelden</button>
     </div>
     <p class="hint" style="margin:10px 0 0">„Sperren“ fragt beim nächsten Öffnen das Passwort ab. „Abmelden“ entfernt die Daten zusätzlich von diesem Gerät – auf dem Server und deinen anderen Geräten bleiben sie.</p>
+    <h3 style="margin:18px 0 0">Passwort ändern</h3>
+    <form class="entry-form" data-action="change-password" autocomplete="on" style="margin-top:12px">
+      <input type="email" name="email" value="${esc(c.email || '')}" autocomplete="username" hidden>
+      <label>Neues Passwort<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Passwort wiederholen<input type="password" name="repeat" required autocomplete="new-password"></label>
+      <button type="submit" class="btn primary">Passwort ändern</button>
+    </form>
+    ${accountMessage ? `<p class="${accountMessage.ok ? 'notice-ok' : 'form-error'}" role="alert">${esc(accountMessage.text)}</p>` : ''}
+    <p class="hint" style="margin:10px 0 0">Mindestens 8 Zeichen. Das alte Passwort brauchst du nicht. Danach auf deinen anderen Geräten „Sperren“ und mit dem neuen Passwort öffnen.
+      Alte Sicherungsdateien passen nicht mehr zum neuen Passwort – speichere danach eine neue.</p>
   </article>`;
 }
 
@@ -285,6 +297,22 @@ export const actions = {
   },
   'show-sign-in'() {
     showSignIn();
+  },
+  async 'change-password'(form, event, ctx) {
+    event.preventDefault();
+    const password = form.elements.password.value;
+    if (password !== form.elements.repeat.value) {
+      accountMessage = { text: 'Die beiden Passwörter sind nicht gleich.' };
+      ctx.rerender();
+      return;
+    }
+    accountMessage = null;
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    button.textContent = 'Einen Moment …';
+    const result = await changeAccountPassword(password);
+    accountMessage = result.error ? { text: result.error } : { ok: true, text: 'Passwort geändert. Speichere es im Passwort-Manager – niemand kann es zurücksetzen.' };
+    ctx.rerender();
   },
   async 'sync-now'(_el, _event, ctx) {
     await pull();

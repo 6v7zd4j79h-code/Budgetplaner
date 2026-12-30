@@ -114,6 +114,30 @@ const actions = {
     return writeIfRev(store, `vault/${uid}`, body.rev, sealedRow(body.row, true));
   },
 
+  // Neues Passwort: Tresor (mit dem neuen Schluessel verschluesselt) und
+  // Login-Wert zusammen austauschen. Klappt der zweite Schritt nicht, kommt
+  // der alte Tresor zurueck - sonst passte das Passwort nicht zu den Daten.
+  async 'password-change'(store, body) {
+    const uid = await login(store, body);
+    if (!isText(body.newSecret, 200)) throw new Fail(400, 'Neues Passwort fehlt.');
+    if (!Number.isInteger(body.rev) || body.rev < 1) throw new Fail(400, 'Ungültige Daten.');
+    const row = sealedRow(body.row, true);
+    const user = await store.get(`user/${uid}`);
+    const before = await store.get(`vault/${uid}`);
+    const result = await writeIfRev(store, `vault/${uid}`, body.rev, row);
+    let changed = false;
+    try {
+      ({ modified: changed } = await store.set(`user/${uid}`, { ...user.data, login: sha256(body.newSecret) }, { onlyIfMatch: user.etag }));
+    } finally {
+      if (!changed) {
+        const now = await store.get(`vault/${uid}`);
+        if (now?.data.rev === result.rev) await store.set(`vault/${uid}`, before.data, { onlyIfMatch: now.etag });
+      }
+    }
+    if (!changed) throw new Fail(503, 'Das Passwort konnte nicht geändert werden. Bitte nochmal versuchen.');
+    return result;
+  },
+
   async 'space-create'(store, body) {
     const uid = await login(store, body);
     const row = sealedRow(body.row, false);

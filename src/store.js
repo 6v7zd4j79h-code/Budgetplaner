@@ -343,6 +343,50 @@ export async function cloudUnlock(password, remember) {
   return {};
 }
 
+// Neues Passwort fuers Konto. Das alte wird nicht abgefragt: Wer angemeldet
+// ist, soll es auch aendern koennen, wenn es vergessen oder falsch
+// gespeichert ist. Vorher wird abgeglichen, damit kein neuerer Stand verloren geht.
+export async function changeAccountPassword(password) {
+  if (store.mode !== 'vault' || !vaultKey) return { error: 'Bitte zuerst anmelden.' };
+  if (password.length < 8) return { error: 'Das Passwort braucht mindestens 8 Zeichen.' };
+  await queue;
+  // Aenderungen von eben koennen waehrend des Abgleichs noch dazukommen.
+  for (let i = 0; i < 3; i += 1) {
+    if (pushing) await pushing;
+    await pull();
+    if (!store.cloud.pending) break;
+  }
+  if (store.cloud.pending || store.cloud.error) {
+    return { error: `Der Abgleich klappt gerade nicht${store.cloud.error ? ` (${store.cloud.error})` : ''}. Dein altes Passwort gilt weiter.` };
+  }
+  let result;
+  const work = (async () => {
+    const remembered = await cloud.rememberedKey();
+    dirty.vault = false;
+    try {
+      const changed = await cloud.changePassword(password, serverContent(), vaultRev);
+      if (changed.conflict) {
+        dirty.vault = true;
+        return { error: 'Auf einem anderen Gerät wurde gerade etwas geändert. Bitte nochmal versuchen – dein altes Passwort gilt weiter.' };
+      }
+      vaultKey = { key: changed.key, salt: changed.salt };
+      vaultRev = changed.rev;
+      await persistCacheOnly();
+      if (remembered) await cloud.rememberKey({ ...vaultKey, email: store.cloud.email });
+      return {};
+    } catch (error) {
+      dirty.vault = true;
+      return { error: `${error.message} Dein altes Passwort gilt weiter.` };
+    }
+  })();
+  pushing = work; // solange nichts mit dem alten Schluessel hochladen
+  try { result = await work; } finally { pushing = null; }
+  markPending();
+  if (store.cloud.pending) schedulePush();
+  emit();
+  return result;
+}
+
 // Sperren: Schluessel und Daten aus dem Arbeitsspeicher werfen.
 export async function cloudLock() {
   if (store.cloud.pending) await push();

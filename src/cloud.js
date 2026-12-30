@@ -175,6 +175,34 @@ export async function storeVault({ key, salt }, content, rev) {
   return call('vault-put', { row, rev: rev || 0 });
 }
 
+// Neues Passwort: Tresor neu verschluesseln und den Login-Wert austauschen.
+// Geht die Antwort verloren, wird nachgesehen, was der Server wirklich hat -
+// der alte Zugang bleibt gueltig, bis der neue sicher gilt.
+export async function changePassword(password, content, rev) {
+  const next = await vaultKey(password);
+  const newAuth = { email: auth.email, secret: await deriveLoginSecret(password, auth.email) };
+  const row = await seal(next.key, next.salt, content);
+  let base = rev;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await call('password-change', { newSecret: newAuth.secret, row, rev: base });
+      if (result.conflict) return { conflict: true };
+      auth = newAuth;
+      return { ...next, rev: result.rev };
+    } catch (error) {
+      try {
+        await call('check', newAuth, { anonymous: true });
+        const { row: stored } = await call('vault-get', newAuth, { anonymous: true });
+        auth = newAuth;
+        return { ...next, rev: stored.rev };
+      } catch { /* neues Passwort gilt (noch) nicht */ }
+      const stored = await fetchVault().catch(() => null);
+      if (attempt >= 2 || stored?.salt !== next.salt) throw error;
+      base = stored.rev; // Tresor schon neu, Login noch alt: zu Ende bringen
+    }
+  }
+}
+
 // --- Gemeinsame Budgets -------------------------------------------------------
 
 export async function createSpace(key, book) {

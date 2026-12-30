@@ -201,3 +201,80 @@ test('Server: Mitgliedschaft wird geprueft', async () => {
   assert.equal((await handle(blobs, { action: 'gibts-nicht' })).status, 400);
   assert.equal((await handle(blobs, { action: 'constructor' })).status, 400);
 });
+
+test('Passwort aendern: Daten bleiben, nur das neue Passwort oeffnet, andere Geraete melden sich neu an', async () => {
+  const s = use(a);
+  await s.pull();
+  const names = s.store.budgets.map((x) => x.name);
+  await s.switchBudget('privat');
+  s.update((d) => { d.goals.push({ id: 'pw', name: 'Vor dem Wechsel', target: 100, saved: 0 }); });
+  assert.match((await s.changeAccountPassword('kurz')).error, /8 Zeichen/);
+  assert.deepEqual(await s.changeAccountPassword('neues-geheim-1'), {});
+  // Weiterarbeiten auf demselben Geraet
+  s.update((d) => { d.goals.push({ id: 'pw2', name: 'Nach dem Wechsel', target: 100, saved: 0 }); });
+  await wait(1700);
+  assert.equal(s.store.cloud.error, null);
+  assert.ok(!sent.join().includes('neues-geheim-1'), 'Passwort nie verschickt');
+
+  const c = use(await device('neu'));
+  c.load();
+  assert.match((await c.cloudSignIn('m@example.org', 'geheim-123', false)).error, /stimmt nicht/);
+  assert.deepEqual(await c.cloudSignIn('m@example.org', 'neues-geheim-1', false), {});
+  assert.deepEqual(c.store.budgets.map((x) => x.name), names);
+  await c.switchBudget('privat');
+  for (const n of ['Vor dem Wechsel', 'Nach dem Wechsel']) assert.ok(c.store.data.goals.some((g) => g.name === n), n);
+  await c.switchBudget(c.store.budgets.find((x) => x.shared).id);
+  assert.ok(c.store.data.goals.some((g) => g.name === 'Neues Sofa'), 'gemeinsames Budget auch');
+
+  // Das alte Geraet kommt nicht mehr an den Server, nach neuer Anmeldung schon
+  const sb = use(b);
+  await sb.pull();
+  assert.match(sb.store.cloud.error, /stimmt nicht/);
+  await sb.cloudLock();
+  assert.deepEqual(await sb.cloudSignIn('m@example.org', 'neues-geheim-1', false), {});
+});
+
+test('Passwort aendern: Fehler unterwegs sperren niemanden aus', async () => {
+  const s = use(a);
+  await s.switchBudget('privat');
+  await wait(1700);
+  const cloudA = await import('../src/cloud.js?device=a');
+  const realSet = blobs.set;
+
+  // Login-Wert laesst sich nicht speichern: alter Tresor kommt zurueck
+  blobs.set = async (k, ...r) => (k.startsWith('user/') ? { modified: false } : realSet(k, ...r));
+  assert.match((await s.changeAccountPassword('klappt-nicht-1')).error, /altes Passwort gilt weiter/);
+  blobs.set = realSet;
+  let d = use(await device('f1'));
+  d.load();
+  assert.deepEqual(await d.cloudSignIn('m@example.org', 'neues-geheim-1', false), {});
+
+  // Antwort geht verloren, obwohl der Server fertig ist
+  use(a);
+  await wait(1700);
+  cloudA.useServerForTests(async (body) => {
+    const result = await server(body);
+    if (body.action === 'password-change') throw new Error('Keine Verbindung zum Server.');
+    return result;
+  });
+  assert.deepEqual(await s.changeAccountPassword('drittes-geheim-1'), {});
+  cloudA.useServerForTests(server);
+  s.update((x) => { x.goals.push({ id: 'pw3', name: 'Nach Abbruch', target: 1, saved: 0 }); });
+  await wait(1700);
+  assert.equal(s.store.cloud.error, null);
+
+  // Server faellt zwischen beiden Schritten ganz aus: Tresor neu, Login alt
+  let broken = true;
+  const realGet = blobs.get;
+  let userWriteFailed = false;
+  blobs.set = async (k, ...r) => { if (broken && k.startsWith('user/')) { userWriteFailed = true; throw new Error('Ablage weg'); } return realSet(k, ...r); };
+  blobs.get = async (k) => { if (userWriteFailed && broken && k.startsWith('vault/')) { broken = false; throw new Error('Ablage weg'); } return realGet(k); };
+  const log = console.error; console.error = () => {};
+  assert.deepEqual(await s.changeAccountPassword('viertes-geheim-1'), {});
+  console.error = log; blobs.set = realSet; blobs.get = realGet;
+  d = use(await device('f2'));
+  d.load();
+  assert.deepEqual(await d.cloudSignIn('m@example.org', 'viertes-geheim-1', false), {});
+  await d.switchBudget('privat');
+  assert.ok(d.store.data.goals.some((g) => g.name === 'Nach Abbruch'));
+});
